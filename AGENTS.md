@@ -8,7 +8,7 @@ Expense tracker: decoupled monorepo — SPA (`/frontend`) gọi REST API (`/back
 |---|---|
 | `.gemini/GEMINI.md` | ✅ Áp dụng được: quy tắc git, domain tài chính, bảo mật, UI (tóm tắt bên dưới) |
 | `.agents/AGENTS.md`, `.agents/skills/*`, `.agents/*/BRIEFING.md`… | ⚠️ **Stale từ dự án khác ("Flow State": Next.js + Supabase + TipTap)**. Bỏ qua mọi chỉ dẫn Supabase/RLS/Next.js/TipTap — stack thật là Express + Prisma + Vite |
-| `README.md` | ✅ Nhưng phần Getting Started dùng `npm install` theo từng thư mục — lỗi thời, xem Commands bên dưới |
+| `README.md` | ✅ Đồng bộ với codebase (pnpm workspace, Express 5, React 19, Vite 8, Tailwind v4) |
 
 Quy tắc bắt buộc kế thừa (GEMINI.md §1): **KHÔNG tự động `git push`** — chỉ commit local rồi báo user.
 

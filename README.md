@@ -4,10 +4,11 @@
 
   **Modern, Intelligent & Enterprise-Grade Personal Finance Application**
 
-  [![React](https://img.shields.io/badge/React-18.3.1-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://reactjs.org/)
-  [![TypeScript](https://img.shields.io/badge/TypeScript-5.5-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
-  [![Vite](https://img.shields.io/badge/Vite-5.4-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vitejs.dev/)
-  [![Express.js](https://img.shields.io/badge/Express.js-4.19-000000?style=for-the-badge&logo=express&logoColor=white)](https://expressjs.com/)
+  [![React](https://img.shields.io/badge/React-19.2.7-61DAFB?style=for-the-badge&logo=react&logoColor=black)](https://react.dev/)
+  [![TypeScript](https://img.shields.io/badge/TypeScript-5.9%20%2F%206.0-3178C6?style=for-the-badge&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+  [![Vite](https://img.shields.io/badge/Vite-8.1.1-646CFF?style=for-the-badge&logo=vite&logoColor=white)](https://vite.dev/)
+  [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-v4-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)](https://tailwindcss.com/)
+  [![Express.js](https://img.shields.io/badge/Express.js-5.2.1-000000?style=for-the-badge&logo=express&logoColor=white)](https://expressjs.com/)
   [![Prisma](https://img.shields.io/badge/Prisma_ORM-5.22-2D3748?style=for-the-badge&logo=prisma&logoColor=white)](https://www.prisma.io/)
   [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-4169E1?style=for-the-badge&logo=postgresql&logoColor=white)](https://www.postgresql.org/)
   [![Docker](https://img.shields.io/badge/Docker-Supported-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://www.docker.com/)
@@ -73,7 +74,7 @@
 
 ```mermaid
 graph TD
-    Client[📱 Client Browser / React 18 SPA] -->|React Query v5 Cache| AxiosInstance[🔄 Axios Client + Auto-Refresh]
+    Client[📱 Client Browser / React 19 SPA] -->|React Query v5 Cache| AxiosInstance[🔄 Axios Client + Auto-Refresh]
     AxiosInstance -->|HttpOnly Cookie + Bearer Token| ExpressAPI[⚡ Express.js Serverless API]
     
     subgraph Backend Core Layer
@@ -93,13 +94,13 @@ graph TD
 
 | Category | Technology & Libraries |
 | :--- | :--- |
-| **Frontend** | React 18, TypeScript, Vite, Framer Motion, Recharts, Lucide Icons, Headless UI |
+| **Frontend** | React 19, TypeScript, Vite 8, React Router v7, Framer Motion v12, React Hook Form, Recharts, Lucide Icons, Headless UI |
 | **State & Networking** | `@tanstack/react-query` v5, Axios (Auto-refresh interceptor), Context API |
-| **Styling** | Vanilla CSS Design Tokens (Custom Properties), Backdrop-Filter Glassmorphism |
-| **Backend** | Node.js, Express.js 4/5, TypeScript, Prisma ORM 5.22, Zod, Helmet.js |
+| **Styling** | Tailwind CSS v4, Phenomenon-clean Design Tokens (CSS Variables), Backdrop-Filter Glassmorphism |
+| **Backend** | Node.js (v20+), Express.js 5, TypeScript, Prisma ORM 5.22, Zod, Helmet.js, Winston Logger |
 | **Security** | JWT (Dual-token rotation), `HttpOnly Cookies`, `bcryptjs` (12 rounds), Express Rate Limit |
 | **Database** | PostgreSQL 16 (Compatible with Supabase, Railway, Docker Postgres) |
-| **Testing & Quality** | k6 (Performance & Load Testing), Jest, ESLint, TypeScript Strict Mode |
+| **Testing & Quality** | k6 (Performance & Load Testing), Jest, Oxlint, TypeScript Strict Mode |
 | **DevOps & Cloud** | Docker, Docker Compose, Vercel Serverless Monorepo, GitHub Actions CI/CD |
 
 ---
@@ -108,6 +109,7 @@ graph TD
 
 ```text
 Xet Chi Tieu/
+├── api/                        # Vercel Serverless Function entry point (api/index.ts)
 ├── backend/
 │   ├── prisma/
 │   │   ├── schema.prisma       # Database models (User, UserSettings, RefreshToken, Category, Transaction, Budget)
@@ -124,6 +126,8 @@ Xet Chi Tieu/
 │   ├── src/
 │   │   ├── components/         # Sidebar, Layout, MonthYearPickerModal, AnimatedNumber
 │   │   ├── contexts/           # AuthContext, LanguageContext (i18n)
+│   │   ├── hooks/              # Custom React Hooks
+│   │   ├── lib/                # API client with in-memory token & Web Locks auto-refresh
 │   │   ├── pages/              # Dashboard, Transactions, Budgets, ExchangeRate, Settings
 │   │   ├── services/           # Centralized API Service Layer
 │   │   └── i18n/               # Multilingual Dictionaries (EN / VI)
@@ -166,7 +170,7 @@ cd ..
 
 # 3. Synchronize database schema and seed initial categories
 pnpm db:push
-pnpm --filter expense-tracker-backend db:seed
+pnpm db:seed
 
 # 4. Start concurrent development servers (Backend :5000 + Frontend :5173)
 pnpm dev
@@ -203,7 +207,7 @@ docker compose up --build -d
 The repository includes a ready-to-deploy serverless configuration (`api/index.ts` + `vercel.json` routing):
 
 1. **Import repository to Vercel** (Root Directory = repo root):
-   - **Build Command**: `pnpm --filter expense-tracker-backend db:generate && pnpm --filter expense-tracker-backend build && pnpm --filter frontend build`
+   - **Build Command**: `pnpm build` (or `pnpm --filter expense-tracker-backend db:generate && pnpm --filter expense-tracker-backend build && pnpm --filter frontend build`)
    - **Output Directory**: `frontend/dist`
    - **Install Command**: `pnpm install`
 2. **Set Environment Variables** (Production & Preview):
