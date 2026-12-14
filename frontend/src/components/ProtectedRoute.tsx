@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
-import { Navigate } from 'react-router-dom';
-import { useAuth } from '../contexts/AuthContext';
+import { Navigate, useLocation } from 'react-router-dom';
+import { useAuth } from '../hooks/useAuth';
 
 interface Props {
   children: ReactNode;
@@ -8,6 +8,7 @@ interface Props {
 
 export default function ProtectedRoute({ children }: Props) {
   const { isAuthenticated, isLoading } = useAuth();
+  const location = useLocation();
 
   if (isLoading) {
     return (
@@ -23,5 +24,7 @@ export default function ProtectedRoute({ children }: Props) {
     );
   }
 
-  return isAuthenticated ? <>{children}</> : <Navigate to="/login" replace />;
+  return isAuthenticated
+    ? <>{children}</>
+    : <Navigate to="/login" state={{ from: `${location.pathname}${location.search}` }} replace />;
 }

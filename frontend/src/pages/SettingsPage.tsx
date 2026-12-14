@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { useMutation } from '@tanstack/react-query';
 import { Moon, Sun, Globe, DollarSign, Bell, Save } from 'lucide-react';
-import { useAuth } from '../contexts/AuthContext';
-import { useTranslation } from '../contexts/LanguageContext';
+import { useAuth } from '../hooks/useAuth';
+import { useTranslation } from '../hooks/useTranslation';
 
 export default function SettingsPage() {
   const { user, updateSettings } = useAuth();
@@ -31,7 +31,7 @@ export default function SettingsPage() {
 
   return (
     <div>
-      <div className="mb-8">
+      <div className="mb-8" data-motion="stagger">
         <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 800 }}>{t('settings.title')}</h1>
         <p style={{ margin: '0.25rem 0 0', color: 'var(--color-text-secondary)', fontSize: '0.9rem' }}>
           {t('settings.subtitle')}
@@ -41,7 +41,7 @@ export default function SettingsPage() {
       <div style={{ maxWidth: 600, display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
 
         {/* Giao diện */}
-        <div className="card">
+        <div className="card" data-motion="stagger">
           <div className="card-body">
             <h3 style={{ margin: '0 0 1.25rem', fontSize: '1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Sun size={18} color="var(--color-primary)" /> {t('settings.themeTitle')}
@@ -61,7 +61,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Tiền tệ */}
-        <div className="card">
+        <div className="card" data-motion="stagger">
           <div className="card-body">
             <h3 style={{ margin: '0 0 1.25rem', fontSize: '1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <DollarSign size={18} color="var(--color-primary)" /> {t('settings.currencyTitle')}
@@ -73,7 +73,7 @@ export default function SettingsPage() {
                   style={{ flex: 1 }}
                   onClick={() => setForm(p => ({ ...p, currency: c }))}
                   id={`currency-${c.toLowerCase()}`}>
-                  {c === 'VND' ? '🇻🇳 VND (₫)' : '🇺🇸 USD ($)'}
+                  {c === 'VND' ? 'VND (₫)' : 'USD ($)'}
                 </button>
               ))}
             </div>
@@ -81,7 +81,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Ngôn ngữ */}
-        <div className="card">
+        <div className="card" data-motion="stagger">
           <div className="card-body">
             <h3 style={{ margin: '0 0 1.25rem', fontSize: '1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Globe size={18} color="var(--color-primary)" /> {t('settings.languageTitle')}
@@ -101,7 +101,7 @@ export default function SettingsPage() {
         </div>
 
         {/* Ngưỡng cảnh báo */}
-        <div className="card">
+        <div className="card" data-motion="stagger">
           <div className="card-body">
             <h3 style={{ margin: '0 0 0.5rem', fontSize: '1rem', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <Bell size={18} color="var(--color-primary)" /> {t('settings.alertThresholdTitle')}
@@ -123,7 +123,7 @@ export default function SettingsPage() {
         </div>
 
         {/* User Info */}
-        <div className="card">
+        <div className="card" data-motion="stagger">
           <div className="card-body">
             <h3 style={{ margin: '0 0 1rem', fontSize: '1rem', fontWeight: 700 }}>{t('settings.accountInfoTitle')}</h3>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.75rem' }}>

@@ -8,7 +8,25 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, './src'),
+      '@': path.resolve(import.meta.dirname, './src'),
+    },
+  },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'charts',
+              test: /[\\/]node_modules[\\/](recharts|d3-|victory-vendor)[\\/]/,
+            },
+            {
+              name: 'gsap',
+              test: /[\\/]node_modules[\\/](gsap|@gsap)[\\/]/,
+            },
+          ],
+        },
+      },
     },
   },
   server: {

@@ -1,16 +1,28 @@
-import { useState, Fragment, useEffect } from 'react';
-import { createPortal } from 'react-dom';
+import { useState, Fragment, useEffect, useMemo, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useForm, Controller } from 'react-hook-form';
+import { useForm, Controller, useWatch } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
-import { Plus, Edit2, Trash2, X, Download, Search, Check, ChevronDown, Loader2, CheckCircle2, Sparkles } from 'lucide-react';
+import { Plus, Edit2, Trash2, Download, Search, Check, ChevronDown, Loader2, CheckCircle2 } from 'lucide-react';
 import { Listbox, Transition } from '@headlessui/react';
-import { motion, AnimatePresence } from 'framer-motion';
 import { transactionApi, categoryApi } from '../services/api.service';
-import { useAuth } from '../contexts/AuthContext';
+import { useAuth } from '../hooks/useAuth';
 import { useExchangeRate } from '../hooks/useExchangeRate';
-import { useTranslation } from '../contexts/LanguageContext';
+import { useTranslation } from '../hooks/useTranslation';
+import { useWorkspaceIntro } from '../hooks/useWorkspaceIntro';
+import { gsap, useGSAP, MOTION_EASE_OUT, FULL_MOTION_QUERY, prefersReducedMotion } from '../lib/motion';
+import {
+  formatAmountForInput,
+  isoToLocalDateInput,
+  localDateInputToIso,
+  sanitizeCurrencyInput,
+  toCanonicalVnd,
+} from '../lib/dateAndCurrency';
+import ConfirmDialog from '../components/ui/ConfirmDialog';
+import ModalDialog from '../components/ui/ModalDialog';
+import QueryErrorState from '../components/ui/QueryErrorState';
+import CategoryIcon from '../components/ui/CategoryIcon';
 
 const txSchema = z.object({
   amount: z.number().positive('Số tiền phải lớn hơn 0'),
@@ -25,25 +37,102 @@ type TxForm = z.infer<typeof txSchema>;
 export default function TransactionsPage() {
   const { user } = useAuth();
   const { t, language: activeLang } = useTranslation();
-  const { formatWithCurrency } = useExchangeRate();
+  const { usdToVnd, formatWithCurrency } = useExchangeRate();
+  const { phase: introPhase } = useWorkspaceIntro();
   const qc = useQueryClient();
-  const [showModal, setShowModal] = useState(false);
-  const [isClosing, setIsClosing] = useState(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const [showModal, setShowModal] = useState(() => searchParams.get('new') === '1');
   const [editTx, setEditTx] = useState<any>(null);
+  const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitStatus, setSubmitStatus] = useState<'idle' | 'loading' | 'success'>('idle');
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [newTxId, setNewTxId] = useState<string | null>(null);
-  const [filters, setFilters] = useState({ type: '', categoryId: '', search: '', page: 1 });
+  const [amountInput, setAmountInput] = useState('');
+  const [amountModified, setAmountModified] = useState(false);
+
+  const indicatorRef = useRef<HTMLDivElement>(null);
+  const wasOpenRef = useRef(false);
+  const toastRef = useRef<HTMLDivElement>(null);
+  const toastTimerRef = useRef<number | undefined>(undefined);
+
+  const filters = useMemo(() => {
+    const rawType = searchParams.get('type');
+    const type = rawType === 'INCOME' || rawType === 'EXPENSE' ? rawType : '';
+    const categoryId = searchParams.get('category') ?? '';
+    const search = searchParams.get('q') ?? '';
+    const rawPage = Number(searchParams.get('page'));
+    const page = Number.isInteger(rawPage) && rawPage > 0 ? rawPage : 1;
+    return { type, categoryId, search, page };
+  }, [searchParams]);
+
+  const updateFilters = (
+    patch: Partial<{ type: string; categoryId: string; search: string; page: number }>,
+    replace = false
+  ) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        if (patch.type !== undefined) {
+          if (patch.type) next.set('type', patch.type);
+          else next.delete('type');
+        }
+        if (patch.categoryId !== undefined) {
+          if (patch.categoryId) next.set('category', patch.categoryId);
+          else next.delete('category');
+        }
+        if (patch.search !== undefined) {
+          if (patch.search) next.set('q', patch.search);
+          else next.delete('q');
+        }
+        if (patch.page !== undefined) {
+          if (patch.page > 1) next.set('page', String(patch.page));
+          else next.delete('page');
+        }
+        return next;
+      },
+      { replace }
+    );
+  };
+
   const currency = (user?.settings?.currency ?? 'VND') as 'USD' | 'VND';
   const fmt = (n: number) => formatWithCurrency(n, currency);
 
+  // Clean up ?new=1 param without affecting browser back history
+  useEffect(() => {
+    if (searchParams.get('new') === '1') {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          next.delete('new');
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  }, [searchParams, setSearchParams]);
+
   const triggerToast = (msg: string) => {
     setToastMessage(msg);
-    setTimeout(() => setToastMessage(null), 3000);
+    if (toastTimerRef.current !== undefined) {
+      window.clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastMessage(null);
+      toastTimerRef.current = undefined;
+    }, 3000);
   };
 
-  const { data, isLoading } = useQuery({
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== undefined) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+    };
+  }, []);
+
+  const { data, isLoading, isError, refetch } = useQuery({
     queryKey: ['transactions', filters],
     queryFn: () => transactionApi.getAll({
       ...filters,
@@ -58,18 +147,24 @@ export default function TransactionsPage() {
     queryKey: ['categories'],
     queryFn: categoryApi.getAll,
   });
-  const categories = categoriesData?.data ?? [];
+  const categories = useMemo(() => categoriesData?.data ?? [], [categoriesData]);
 
-  const { register, handleSubmit, reset, setValue, watch, control, formState: { errors } } =
-    useForm<TxForm>({ resolver: zodResolver(txSchema), defaultValues: { type: 'EXPENSE', categoryId: '', date: new Date().toISOString().split('T')[0] } });
+  const { register, handleSubmit, reset, setValue, control, formState: { errors } } =
+    useForm<TxForm>({
+      resolver: zodResolver(txSchema),
+      defaultValues: { type: 'EXPENSE', categoryId: '', date: isoToLocalDateInput() },
+    });
 
-  const currentType = watch('type');
-  const currentCategory = watch('categoryId');
+  const currentType = useWatch({ control, name: 'type' });
+  const currentCategory = useWatch({ control, name: 'categoryId' });
+  const currentAmount = useWatch({ control, name: 'amount' });
 
-  // Filter categories based on Income / Expense type
-  const filteredCategories = categories.filter((c: any) => c.type === currentType);
+  const filteredCategories = useMemo(
+    () => categories.filter((c: any) => c.type === currentType),
+    [categories, currentType]
+  );
 
-  // Auto update selected category when type changes if current category is invalid
+  // Keep selected category valid when categories load or transaction type switches
   useEffect(() => {
     if (filteredCategories.length > 0) {
       const exists = filteredCategories.some((c: any) => c.id === currentCategory);
@@ -79,186 +174,339 @@ export default function TransactionsPage() {
     }
   }, [currentType, filteredCategories, currentCategory, setValue]);
 
+  const isDialogOpen = showModal && introPhase === 'idle';
+
+  // Animate segmented pill indicator inside modal without touching CSS color interpolation
+  useGSAP(
+    () => {
+      const el = indicatorRef.current;
+      if (!el) return;
+      const targetX = currentType === 'INCOME' ? 100 : 0;
+
+      if (!isDialogOpen || !wasOpenRef.current || prefersReducedMotion()) {
+        gsap.set(el, { xPercent: targetX });
+      } else {
+        gsap.to(el, {
+          xPercent: targetX,
+          duration: 0.22,
+          ease: MOTION_EASE_OUT,
+          overwrite: 'auto',
+        });
+      }
+      wasOpenRef.current = isDialogOpen;
+    },
+    { dependencies: [currentType, isDialogOpen] }
+  );
+
+  // Toast entrance
+  useGSAP(
+    () => {
+      const el = toastRef.current;
+      if (!toastMessage || !el) return;
+      const mm = gsap.matchMedia();
+      mm.add(FULL_MOTION_QUERY, () => {
+        gsap.fromTo(
+          el,
+          { y: 16, scale: 0.96, opacity: 0 },
+          { y: 0, scale: 1, opacity: 1, duration: 0.22, ease: MOTION_EASE_OUT, overwrite: 'auto', clearProps: 'transform,willChange' }
+        );
+      });
+    },
+    { dependencies: [toastMessage] }
+  );
+
+  const closeModal = () => {
+    setShowModal(false);
+    setEditTx(null);
+    setSubmitStatus('idle');
+    setAmountInput('');
+    setAmountModified(false);
+    reset({ type: 'EXPENSE', categoryId: '', date: isoToLocalDateInput() });
+  };
+
   const createMutation = useMutation({
-    mutationFn: (data: TxForm) => transactionApi.create({ ...data, date: new Date(data.date).toISOString() }),
-    onSuccess: (res: any) => { 
-      qc.invalidateQueries({ queryKey: ['transactions'] }); 
-      qc.invalidateQueries({ queryKey: ['stats'] }); 
-      qc.invalidateQueries({ queryKey: ['budgets'] }); 
+    mutationFn: (payload: TxForm) =>
+      transactionApi.create({ ...payload, date: localDateInputToIso(payload.date) }),
+    onSuccess: (res: any) => {
+      qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
+      qc.invalidateQueries({ queryKey: ['budgets'] });
       setNewTxId(res.transaction?.id ?? null);
       setSubmitStatus('success');
       triggerToast(t('tx.successAdd'));
       setTimeout(() => {
-        closeModal(); 
-        setSubmitStatus('idle');
-      }, 550);
+        closeModal();
+      }, 450);
       setTimeout(() => setNewTxId(null), 2500);
     },
     onError: (error: any) => {
       setSubmitStatus('idle');
       setSubmitError(error.response?.data?.message || 'Có lỗi xảy ra, vui lòng thử lại.');
-    }
+    },
   });
 
   const updateMutation = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: Partial<TxForm> }) =>
-      transactionApi.update(id, { ...data, ...(data.date && { date: new Date(data.date).toISOString() }) }),
-    onSuccess: () => { 
-      qc.invalidateQueries({ queryKey: ['transactions'] }); 
-      qc.invalidateQueries({ queryKey: ['stats'] }); 
-      qc.invalidateQueries({ queryKey: ['budgets'] }); 
+    mutationFn: ({ id, data: payload }: { id: string; data: Partial<TxForm> }) =>
+      transactionApi.update(id, {
+        ...payload,
+        ...(payload.date && { date: localDateInputToIso(payload.date) }),
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
+      qc.invalidateQueries({ queryKey: ['budgets'] });
       setSubmitStatus('success');
       triggerToast(t('tx.successUpdate'));
       setTimeout(() => {
-        closeModal(); 
-        setSubmitStatus('idle');
-      }, 550);
+        closeModal();
+      }, 450);
     },
     onError: (error: any) => {
       setSubmitStatus('idle');
       setSubmitError(error.response?.data?.message || 'Có lỗi xảy ra, vui lòng thử lại.');
-    }
+    },
   });
 
   const deleteMutation = useMutation({
     mutationFn: transactionApi.delete,
-    onSuccess: () => { 
-      qc.invalidateQueries({ queryKey: ['transactions'] }); 
-      qc.invalidateQueries({ queryKey: ['stats'] }); 
-      qc.invalidateQueries({ queryKey: ['budgets'] }); 
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ['transactions'] });
+      qc.invalidateQueries({ queryKey: ['stats'] });
+      qc.invalidateQueries({ queryKey: ['budgets'] });
+      setDeleteTarget(null);
       triggerToast(t('tx.successDelete'));
     },
   });
 
-  const openCreate = () => { setSubmitError(null); setSubmitStatus('idle'); setEditTx(null); reset({ type: 'EXPENSE', date: new Date().toISOString().split('T')[0] }); setShowModal(true); };
+  const openCreate = () => {
+    setSubmitError(null);
+    setSubmitStatus('idle');
+    setEditTx(null);
+    setAmountInput('');
+    setAmountModified(false);
+    const defaultCat = categories.find((c: any) => c.type === 'EXPENSE')?.id ?? '';
+    reset({ type: 'EXPENSE', categoryId: defaultCat, date: isoToLocalDateInput() });
+    setShowModal(true);
+  };
 
   const openEdit = (tx: any) => {
     setSubmitError(null);
     setSubmitStatus('idle');
     setEditTx(tx);
+    const initialDisplay = formatAmountForInput(tx.amount, currency, usdToVnd);
+    const initialNumeric = currency === 'USD'
+      ? Number((tx.amount / usdToVnd).toFixed(2))
+      : tx.amount;
+    setAmountInput(initialDisplay);
+    setAmountModified(false);
     reset({
-      amount: tx.amount, type: tx.type, categoryId: tx.categoryId,
-      note: tx.note ?? '', date: tx.date.split('T')[0],
+      amount: initialNumeric,
+      type: tx.type,
+      categoryId: tx.categoryId,
+      note: tx.note ?? '',
+      date: isoToLocalDateInput(tx.date),
     });
     setShowModal(true);
   };
 
-  const closeModal = () => {
-    setIsClosing(true);
-    setTimeout(() => {
-      setShowModal(false);
-      setIsClosing(false);
-      setEditTx(null);
-      setSubmitStatus('idle');
-      reset();
-    }, 240);
-  };
-
-  const onSubmit = (data: TxForm) => {
+  const onSubmit = (formData: TxForm) => {
     setSubmitStatus('loading');
     setSubmitError(null);
 
-    // Safety 8-second network timeout handler
     const timeoutTimer = setTimeout(() => {
-      if (submitStatus === 'loading') {
-        setSubmitStatus('idle');
-        setSubmitError(t('tx.slowNetwork'));
-      }
+      setSubmitStatus((curr) => {
+        if (curr === 'loading') {
+          setSubmitError(t('tx.slowNetwork'));
+          return 'idle';
+        }
+        return curr;
+      });
     }, 8000);
 
+    const canonicalVnd = toCanonicalVnd(
+      formData.amount,
+      currency,
+      usdToVnd,
+      editTx?.amount,
+      amountModified
+    );
+
+    const normalizedPayload: TxForm = {
+      ...formData,
+      amount: canonicalVnd,
+    };
+
     if (editTx) {
-      updateMutation.mutate({ id: editTx.id, data }, { onSettled: () => clearTimeout(timeoutTimer) });
+      updateMutation.mutate({ id: editTx.id, data: normalizedPayload }, { onSettled: () => clearTimeout(timeoutTimer) });
     } else {
-      createMutation.mutate(data, { onSettled: () => clearTimeout(timeoutTimer) });
+      createMutation.mutate(normalizedPayload, { onSettled: () => clearTimeout(timeoutTimer) });
     }
   };
 
   const handleExport = async () => {
-    const blob = await transactionApi.exportCSV({
-      type: filters.type || undefined,
-      categoryId: filters.categoryId || undefined,
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `transactions-${Date.now()}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    try {
+      const blob = await transactionApi.exportCSV({
+        type: filters.type || undefined,
+        categoryId: filters.categoryId || undefined,
+      });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `transactions-${Date.now()}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch {
+      triggerToast(t('common.loadErrorTitle'));
+    }
   };
 
   const transactions = data?.data ?? [];
   const meta = data?.meta;
+  const selectedFilterCategory = categories.find((c: any) => c.id === filters.categoryId);
 
   return (
     <div>
-      {/* Glass Toast Notification */}
-      <AnimatePresence>
-        {toastMessage && (
-          <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.95 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 20, scale: 0.95 }}
-            transition={{ duration: 0.2 }}
-            className="glass-toast"
-          >
-            <Sparkles size={18} style={{ color: 'var(--color-warning)' }} />
-            <span>{toastMessage}</span>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {/* Confirm Delete Dialog */}
+      <ConfirmDialog
+        open={!!deleteTarget}
+        title={t('tx.confirmDelete')}
+        description={t('dialog.deleteTxDesc')}
+        confirmLabel={t('dialog.deleteBtn')}
+        cancelLabel={t('dialog.keepBtn')}
+        isPending={deleteMutation.isPending}
+        onConfirm={() => deleteTarget && deleteMutation.mutate(deleteTarget.id)}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      {/* Toast Notification */}
+      {toastMessage && (
+        <div
+          ref={toastRef}
+          role="status"
+          aria-live="polite"
+          className="glass-toast"
+        >
+          <CheckCircle2 size={18} style={{ color: 'var(--color-success)' }} aria-hidden="true" />
+          <span>{toastMessage}</span>
+        </div>
+      )}
 
       {/* Header */}
-      <div className="flex items-center justify-between mb-6">
+      <div className="flex items-center justify-between mb-6" data-motion="stagger" style={{ flexWrap: 'wrap', gap: '1rem' }}>
         <div>
-          <h1 style={{ margin: 0, fontSize: '1.5rem', fontWeight: 800 }}>{t('tx.title')}</h1>
-          <p style={{ margin: '0.25rem 0 0', color: 'var(--color-text-secondary)', fontSize: '0.9rem' }}>
-            {meta?.total ?? 0} {t('tx.count')}
+          <h1 id="tx-page-title" style={{ margin: 0, fontSize: '1.5rem', fontWeight: 800 }}>{t('tx.title')}</h1>
+          <p style={{ margin: '0.25rem 0 0', color: 'var(--color-text-secondary)', fontSize: '0.9rem', fontVariantNumeric: 'tabular-nums' }}>
+            {isError ? '—' : `${meta?.total ?? 0} ${t('tx.count')}`}
           </p>
         </div>
         <div className="flex gap-3">
-          <motion.button whileTap={{ scale: 0.96 }} className="btn btn-ghost btn-sm" onClick={handleExport} id="export-csv-btn">
-            <Download size={16} /> {t('tx.exportCsv')}
-          </motion.button>
-          <motion.button whileTap={{ scale: 0.96 }} className="btn btn-primary btn-sm" onClick={openCreate} id="add-transaction-btn">
-            <Plus size={16} /> {t('tx.addTx')}
-          </motion.button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={handleExport} id="export-csv-btn">
+            <Download size={16} aria-hidden="true" /> {t('tx.exportCsv')}
+          </button>
+          <button type="button" className="btn btn-primary btn-sm" onClick={openCreate} id="add-transaction-btn">
+            <Plus size={16} aria-hidden="true" /> {t('tx.addTx')}
+          </button>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="card mb-4">
-        <div className="card-body" style={{ padding: '1rem 1.5rem' }}>
-          <div className="flex gap-3 items-center">
-            <div style={{ position: 'relative', flex: 1 }}>
-              <Search size={16} style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-muted)' }} />
+      {/* Filters (Pill group + Headless UI Listbox — synced to URL) */}
+      <div className="card mb-4" data-motion="stagger">
+        <div className="card-body" style={{ padding: '1rem 1.25rem' }}>
+          <div className="flex gap-3 items-center" style={{ flexWrap: 'wrap' }}>
+            <div style={{ position: 'relative', flex: '1 1 220px' }}>
+              <Search size={16} aria-hidden="true" style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--color-text-muted)' }} />
               <input
                 className="form-input"
                 style={{ paddingLeft: '2.25rem' }}
                 placeholder={t('tx.searchPlaceholder')}
+                aria-label={t('tx.searchPlaceholder')}
                 value={filters.search}
-                onChange={(e) => setFilters(p => ({ ...p, search: e.target.value, page: 1 }))}
+                onChange={(e) => updateFilters({ search: e.target.value, page: 1 }, true)}
                 id="transaction-search"
               />
             </div>
-            <select className="form-input" style={{ width: 140 }} value={filters.type}
-              onChange={(e) => setFilters(p => ({ ...p, type: e.target.value, page: 1 }))} id="filter-type">
-              <option value="">{t('tx.all')}</option>
-              <option value="INCOME">{t('tx.income')}</option>
-              <option value="EXPENSE">{t('tx.expense')}</option>
-            </select>
-            <select className="form-input" style={{ width: 160 }} value={filters.categoryId}
-              onChange={(e) => setFilters(p => ({ ...p, categoryId: e.target.value, page: 1 }))} id="filter-category">
-              <option value="">{t('tx.allCategories')}</option>
-              {categories.map((c: any) => <option key={c.id} value={c.id}>{c.icon} {c.name}</option>)}
-            </select>
+
+            <div className="filter-pill-group" role="group" aria-label={t('tx.type')} id="filter-type">
+              {[
+                { val: '', label: t('tx.all') },
+                { val: 'INCOME', label: t('tx.income') },
+                { val: 'EXPENSE', label: t('tx.expense') },
+              ].map((opt) => (
+                <button
+                  key={opt.val || 'all'}
+                  type="button"
+                  aria-pressed={filters.type === opt.val}
+                  className={`filter-pill${filters.type === opt.val ? ' active' : ''}`}
+                  onClick={() => updateFilters({ type: opt.val, page: 1 })}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+
+            <div style={{ minWidth: 200, position: 'relative' }}>
+              <Listbox
+                value={filters.categoryId}
+                onChange={(val) => updateFilters({ categoryId: val, page: 1 })}
+              >
+                <div style={{ position: 'relative' }}>
+                  <Listbox.Button className="form-input flex justify-between items-center" id="filter-category">
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.45rem', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {selectedFilterCategory ? (
+                        <>
+                          <CategoryIcon icon={selectedFilterCategory.icon} categoryName={selectedFilterCategory.name} size={15} />
+                          <span>{selectedFilterCategory.name}</span>
+                        </>
+                      ) : (
+                        t('tx.allCategories')
+                      )}
+                    </span>
+                    <ChevronDown size={15} style={{ color: 'var(--color-text-muted)', flexShrink: 0 }} aria-hidden="true" />
+                  </Listbox.Button>
+                  <Transition as={Fragment} leave="transition ease-in duration-100" leaveFrom="opacity-100" leaveTo="opacity-0" enter="listbox-enter">
+                    <Listbox.Options className="listbox-options">
+                      <Listbox.Option
+                        value=""
+                        className={({ active, selected }) => `listbox-option ${active ? 'active' : ''} ${selected ? 'selected' : ''}`}
+                      >
+                        {({ selected }) => (
+                          <>
+                            <span style={{ flex: 1 }}>{t('tx.allCategories')}</span>
+                            {selected && <Check size={15} aria-hidden="true" />}
+                          </>
+                        )}
+                      </Listbox.Option>
+                      {categories.map((c: any) => (
+                        <Listbox.Option
+                          key={c.id}
+                          value={c.id}
+                          className={({ active, selected }) => `listbox-option ${active ? 'active' : ''} ${selected ? 'selected' : ''}`}
+                        >
+                          {({ selected }) => (
+                            <>
+                              <span style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                <CategoryIcon icon={c.icon} categoryName={c.name} size={15} />
+                                <span>{c.name}</span>
+                              </span>
+                              {selected && <Check size={15} aria-hidden="true" />}
+                            </>
+                          )}
+                        </Listbox.Option>
+                      ))}
+                    </Listbox.Options>
+                  </Transition>
+                </div>
+              </Listbox>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Table */}
-      <div className="card">
-        <div className="table-container">
-          <table className="data-table" id="transactions-table">
+      {/* Container-Query Responsive Table */}
+      <div className="card" data-motion="stagger">
+        <div className="table-container" tabIndex={0} role="region" aria-labelledby="tx-page-title">
+          <table className="data-table tx-responsive-table" id="transactions-table">
+            <caption className="sr-only">{t('tx.title')}</caption>
             <thead>
               <tr>
                 <th>{t('tx.date')}</th>
@@ -270,50 +518,62 @@ export default function TransactionsPage() {
               </tr>
             </thead>
             <tbody>
-              {isLoading ? (
+              {isError ? (
+                <tr className="table-state-row">
+                  <td colSpan={6} style={{ padding: '1.25rem' }}>
+                    <QueryErrorState onRetry={() => refetch()} />
+                  </td>
+                </tr>
+              ) : isLoading ? (
                 Array.from({ length: 5 }).map((_, i) => (
-                  <tr key={i}>
+                  <tr key={i} className="table-state-row">
                     <td colSpan={6} style={{ padding: '0.85rem 1rem' }}>
                       <div className="skeleton-row" style={{ width: i % 2 === 0 ? '90%' : '75%' }} />
                     </td>
                   </tr>
                 ))
               ) : transactions.length === 0 ? (
-                <tr><td colSpan={6}>
-                  <div className="empty-state"><p>{t('tx.notFound')}</p></div>
-                </td></tr>
+                <tr className="table-state-row">
+                  <td colSpan={6}>
+                    <div className="empty-state"><p>{t('tx.notFound')}</p></div>
+                  </td>
+                </tr>
               ) : (
                 transactions.map((tx: any) => (
                   <tr key={tx.id} className={tx.id === newTxId ? 'highlight-new' : ''}>
-                    <td style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>
+                    <td data-label={t('tx.date')} style={{ fontSize: '0.85rem', color: 'var(--color-text-secondary)' }}>
                       {new Date(tx.date).toLocaleDateString(activeLang === 'en' ? 'en-US' : 'vi-VN')}
                     </td>
-                    <td>
-                      <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                        {tx.category?.icon} {tx.category?.name}
+                    <td data-label={t('tx.category')}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.55rem' }}>
+                        <CategoryIcon icon={tx.category?.icon} categoryName={tx.category?.name} size={16} />
+                        <span>{tx.category?.name}</span>
                       </span>
                     </td>
-                    <td>
+                    <td data-label={t('tx.type')}>
                       <span className={`badge ${tx.type === 'INCOME' ? 'badge-income' : 'badge-expense'}`}>
                         {tx.type === 'INCOME' ? t('tx.income') : t('tx.expense')}
                       </span>
                     </td>
-                    <td style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
+                    <td data-label={t('tx.note')} style={{ color: 'var(--color-text-secondary)', fontSize: '0.875rem' }}>
                       {tx.note || '—'}
                     </td>
-                    <td style={{ textAlign: 'right', fontWeight: 700,
-                      color: tx.type === 'INCOME' ? 'var(--color-success)' : 'var(--color-danger)' }}>
+                    <td
+                      data-label={t('tx.amount')}
+                      style={{
+                        textAlign: 'right', fontWeight: 700, fontVariantNumeric: 'tabular-nums',
+                        color: tx.type === 'INCOME' ? 'var(--color-success)' : 'var(--color-danger)',
+                      }}
+                    >
                       {tx.type === 'INCOME' ? '+' : '-'}{fmt(tx.amount)}
                     </td>
-                    <td style={{ textAlign: 'center' }}>
+                    <td data-label={t('tx.actions')} style={{ textAlign: 'center' }}>
                       <div className="flex gap-2 items-center" style={{ justifyContent: 'center' }}>
-                        <button className="btn btn-ghost btn-sm" onClick={() => openEdit(tx)}>
-                          <Edit2 size={14} />
+                        <button type="button" className="btn btn-ghost btn-sm icon-action-btn" onClick={() => openEdit(tx)} aria-label={t('tx.editTx')}>
+                          <Edit2 size={14} aria-hidden="true" />
                         </button>
-                        <button className="btn btn-danger btn-sm" onClick={() => {
-                          if (confirm(t('tx.confirmDelete'))) deleteMutation.mutate(tx.id);
-                        }}>
-                          <Trash2 size={14} />
+                        <button type="button" className="btn btn-danger btn-sm icon-action-btn" onClick={() => setDeleteTarget(tx)} aria-label={t('dialog.deleteBtn')}>
+                          <Trash2 size={14} aria-hidden="true" />
                         </button>
                       </div>
                     </td>
@@ -325,11 +585,16 @@ export default function TransactionsPage() {
         </div>
 
         {/* Pagination */}
-        {meta && meta.totalPages > 1 && (
-          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', padding: '1rem', borderTop: '1px solid var(--color-border)' }}>
+        {meta && meta.totalPages > 1 && !isError && (
+          <div style={{ display: 'flex', justifyContent: 'center', gap: '0.5rem', padding: '1rem', borderTop: '1px solid var(--color-border)', flexWrap: 'wrap' }}>
             {Array.from({ length: meta.totalPages }, (_, i) => i + 1).map((p) => (
-              <button key={p} className={`btn btn-sm ${p === filters.page ? 'btn-primary' : 'btn-ghost'}`}
-                onClick={() => setFilters(prev => ({ ...prev, page: p }))}>
+              <button
+                key={p}
+                type="button"
+                aria-current={p === filters.page ? 'page' : undefined}
+                className={`btn btn-sm ${p === filters.page ? 'btn-primary' : 'btn-ghost'}`}
+                onClick={() => updateFilters({ page: p })}
+              >
                 {p}
               </button>
             ))}
@@ -337,212 +602,186 @@ export default function TransactionsPage() {
         )}
       </div>
 
-      {/* Modal */}
-      {showModal && createPortal(
-        <div className={`modal-overlay${isClosing ? ' closing' : ''}`} onClick={(e) => e.target === e.currentTarget && closeModal()}>
-          <div className={`modal${isClosing ? ' closing' : ''}`}>
-            <div className="modal-header">
-              <h2>{editTx ? t('tx.editTx') : t('tx.newTxTitle')}</h2>
-              <button className="btn btn-ghost btn-sm" onClick={closeModal}><X size={18} /></button>
-            </div>
-            <form onSubmit={handleSubmit(onSubmit)}>
-              <div className="modal-body">
-                {submitError && (
-                  <div style={{ padding: '0.75rem', backgroundColor: 'rgba(239, 68, 68, 0.1)', color: 'var(--color-danger)', borderRadius: 'var(--radius-sm)', fontSize: '0.85rem' }}>
-                    {submitError}
-                  </div>
-                )}
-
-                {/* Mobbin Segmented Control Pill Slider */}
-                <div className="form-group">
-                  <label className="form-label">{t('tx.type')}</label>
-                  <div style={{ position: 'relative', display: 'flex', padding: 4, background: 'var(--color-bg)', borderRadius: 'var(--radius-md)', border: '1.5px solid var(--color-border)' }}>
-                    <button
-                      type="button"
-                      onClick={() => setValue('type', 'EXPENSE')}
-                      style={{
-                        flex: 1, position: 'relative', zIndex: 2, padding: '0.65rem 1rem',
-                        border: 'none', background: 'transparent', cursor: 'pointer',
-                        fontWeight: 700, fontSize: '0.9rem',
-                        color: currentType === 'EXPENSE' ? '#ffffff' : 'var(--color-text-secondary)',
-                        transition: 'color 0.2s ease',
-                      }}
-                      id="tx-type-expense"
-                    >
-                      {currentType === 'EXPENSE' && (
-                        <motion.div
-                          layoutId="typePill"
-                          style={{
-                            position: 'absolute', inset: 0, borderRadius: 'var(--radius-sm)',
-                            backgroundColor: 'var(--color-danger)',
-                            boxShadow: '0 4px 14px rgba(239, 68, 68, 0.35)',
-                            zIndex: -1,
-                          }}
-                          transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                        />
-                      )}
-                      💸 {t('tx.expense')}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setValue('type', 'INCOME')}
-                      style={{
-                        flex: 1, position: 'relative', zIndex: 2, padding: '0.65rem 1rem',
-                        border: 'none', background: 'transparent', cursor: 'pointer',
-                        fontWeight: 700, fontSize: '0.9rem',
-                        color: currentType === 'INCOME' ? '#ffffff' : 'var(--color-text-secondary)',
-                        transition: 'color 0.2s ease',
-                      }}
-                      id="tx-type-income"
-                    >
-                      {currentType === 'INCOME' && (
-                        <motion.div
-                          layoutId="typePill"
-                          style={{
-                            position: 'absolute', inset: 0, borderRadius: 'var(--radius-sm)',
-                            backgroundColor: 'var(--color-success)',
-                            boxShadow: '0 4px 14px rgba(16, 185, 129, 0.35)',
-                            zIndex: -1,
-                          }}
-                          transition={{ type: 'spring', stiffness: 450, damping: 32 }}
-                        />
-                      )}
-                      💰 {t('tx.income')}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">{t('tx.amount')} ({currency})</label>
-                  <Controller
-                    name="amount"
-                    control={control}
-                    render={({ field: { value, onChange } }) => (
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        className={`form-input${errors.amount ? ' error' : ''}`}
-                        placeholder="0"
-                        id="tx-amount"
-                        value={value ? Number(value).toLocaleString('en-US') : ''}
-                        onChange={(e) => {
-                          const raw = e.target.value.replace(/\D/g, '');
-                          onChange(raw ? Number(raw) : 0);
-                        }}
-                      />
-                    )}
-                  />
-                  {errors.amount && <span className="form-error">{errors.amount.message}</span>}
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">{t('tx.category')} ({currentType === 'EXPENSE' ? t('tx.expense') : t('tx.income')})</label>
-                  <Controller
-                    control={control}
-                    name="categoryId"
-                    render={({ field: { value, onChange } }) => (
-                      <Listbox value={value} onChange={onChange}>
-                        <div style={{ position: 'relative' }}>
-                          <Listbox.Button className={`form-input flex justify-between items-center${errors.categoryId ? ' error' : ''}`} id="tx-category">
-                            <span style={{ color: value ? 'inherit' : 'var(--color-text-muted)' }}>
-                              {value 
-                                ? categories.find((c: any) => c.id === value)?.icon + ' ' + categories.find((c: any) => c.id === value)?.name
-                                : t('tx.selectCategory')}
-                            </span>
-                            <ChevronDown size={16} style={{ color: 'var(--color-text-muted)' }} />
-                          </Listbox.Button>
-                          <Transition as={Fragment} leave="transition ease-in duration-100" leaveFrom="opacity-100" leaveTo="opacity-0" enter="listbox-enter">
-                            <Listbox.Options className="listbox-options">
-                              {filteredCategories.map((c: any) => (
-                                <Listbox.Option key={c.id} value={c.id} className={({ active, selected }) => `listbox-option ${active ? 'active' : ''} ${selected ? 'selected' : ''}`}>
-                                  {({ selected }) => (
-                                    <>
-                                      <span style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                                        <span>{c.icon}</span> <span>{c.name}</span>
-                                      </span>
-                                      {selected && <Check size={16} />}
-                                    </>
-                                  )}
-                                </Listbox.Option>
-                              ))}
-                            </Listbox.Options>
-                          </Transition>
-                        </div>
-                      </Listbox>
-                    )}
-                  />
-                  {errors.categoryId && <span className="form-error">{errors.categoryId.message}</span>}
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">{t('tx.date')}</label>
-                  <input {...register('date')} type="date" className={`form-input${errors.date ? ' error' : ''}`} id="tx-date" />
-                  {errors.date && <span className="form-error">{errors.date.message}</span>}
-                </div>
-
-                <div className="form-group">
-                  <label className="form-label">{t('tx.optionalNote')}</label>
-                  <input {...register('note')} className="form-input" placeholder={t('tx.note')} id="tx-note" />
-                </div>
+      {/* Native Create / Edit Modal Dialog (Bottom sheet on mobile; waits for introPhase === 'idle' on ?new=1) */}
+      <ModalDialog
+        open={isDialogOpen}
+        onClose={closeModal}
+        title={editTx ? t('tx.editTx') : t('tx.newTxTitle')}
+        closeDisabled={submitStatus === 'loading'}
+      >
+        <form onSubmit={handleSubmit(onSubmit)}>
+          <div className="modal-body">
+            {submitError && (
+              <div role="alert" style={{ padding: '0.75rem', backgroundColor: 'var(--color-expense-soft)', color: 'var(--color-danger)', borderRadius: 'var(--radius-sm)', fontSize: '0.85rem' }}>
+                {submitError}
               </div>
-              <div className="modal-footer">
-                <button type="button" className="btn btn-ghost" onClick={closeModal}>{t('tx.cancel')}</button>
-                
-                {/* 3-State Icon-Swap Framer Motion Button */}
-                <motion.button
-                  whileTap={{ scale: 0.96 }}
-                  type="submit"
-                  className="btn btn-primary"
-                  disabled={submitStatus !== 'idle'}
-                  id="tx-submit"
-                  style={{ minWidth: 120 }}
+            )}
+
+            {/* Segmented Control */}
+            <div className="form-group">
+              <label className="form-label">{t('tx.type')}</label>
+              <div style={{ position: 'relative', display: 'flex', padding: 4, background: 'var(--color-bg)', borderRadius: 'var(--radius-md)', border: '1px solid var(--color-border)' }}>
+                <div
+                  ref={indicatorRef}
+                  aria-hidden="true"
+                  className={`tx-type-indicator ${currentType === 'INCOME' ? 'is-income' : 'is-expense'}`}
+                />
+                <button
+                  type="button"
+                  aria-pressed={currentType === 'EXPENSE'}
+                  onClick={() => setValue('type', 'EXPENSE')}
+                  style={{
+                    flex: 1, position: 'relative', zIndex: 2, padding: '0.65rem 1rem',
+                    border: 'none', background: 'transparent', cursor: 'pointer',
+                    fontWeight: 700, fontSize: '0.9rem',
+                    color: currentType === 'EXPENSE' ? '#ffffff' : 'var(--color-text-secondary)',
+                    transition: 'color 0.2s ease',
+                  }}
+                  id="tx-type-expense"
                 >
-                  <AnimatePresence mode="wait">
-                    {submitStatus === 'idle' && (
-                      <motion.span
-                        key="idle"
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
-                        transition={{ duration: 0.15 }}
-                      >
-                        {editTx ? t('tx.update') : t('tx.save')}
-                      </motion.span>
-                    )}
-                    {submitStatus === 'loading' && (
-                      <motion.span
-                        key="loading"
-                        initial={{ opacity: 0, y: 4 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, y: -4 }}
-                        transition={{ duration: 0.15 }}
-                        style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}
-                      >
-                        <Loader2 className="animate-spin" size={16} /> {t('tx.saving')}
-                      </motion.span>
-                    )}
-                    {submitStatus === 'success' && (
-                      <motion.span
-                        key="success"
-                        initial={{ opacity: 0, scale: 0.8 }}
-                        animate={{ opacity: 1, scale: 1 }}
-                        exit={{ opacity: 0 }}
-                        transition={{ duration: 0.18 }}
-                        style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#ffffff' }}
-                      >
-                        <CheckCircle2 size={16} /> {t('tx.saved')}
-                      </motion.span>
-                    )}
-                  </AnimatePresence>
-                </motion.button>
+                  {t('tx.expense')}
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={currentType === 'INCOME'}
+                  onClick={() => setValue('type', 'INCOME')}
+                  style={{
+                    flex: 1, position: 'relative', zIndex: 2, padding: '0.65rem 1rem',
+                    border: 'none', background: 'transparent', cursor: 'pointer',
+                    fontWeight: 700, fontSize: '0.9rem',
+                    color: currentType === 'INCOME' ? '#ffffff' : 'var(--color-text-secondary)',
+                    transition: 'color 0.2s ease',
+                  }}
+                  id="tx-type-income"
+                >
+                  {t('tx.income')}
+                </button>
               </div>
-            </form>
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="tx-amount">{t('tx.amount')} ({currency})</label>
+              <Controller
+                name="amount"
+                control={control}
+                render={({ field: { onChange } }) => (
+                  <input
+                    type="text"
+                    inputMode={currency === 'USD' ? 'decimal' : 'numeric'}
+                    className={`form-input${errors.amount ? ' error' : ''}`}
+                    placeholder={currency === 'USD' ? '0.00' : '0'}
+                    id="tx-amount"
+                    value={amountInput}
+                    onChange={(e) => {
+                      const { display, numeric } = sanitizeCurrencyInput(e.target.value, currency);
+                      setAmountInput(display);
+                      setAmountModified(true);
+                      onChange(numeric);
+                    }}
+                  />
+                )}
+              />
+              {currency === 'USD' && currentAmount > 0 && (
+                <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--color-text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+                  {t('common.usdEquivHint')}{' '}
+                  {new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(
+                    toCanonicalVnd(currentAmount, currency, usdToVnd, editTx?.amount, amountModified)
+                  )}{' '}
+                  (1 USD = {Math.round(usdToVnd).toLocaleString('vi-VN')} ₫)
+                </p>
+              )}
+              {errors.amount && <span className="form-error">{errors.amount.message}</span>}
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="tx-category">{t('tx.category')} ({currentType === 'EXPENSE' ? t('tx.expense') : t('tx.income')})</label>
+              <Controller
+                control={control}
+                name="categoryId"
+                render={({ field: { value, onChange } }) => (
+                  <Listbox value={value} onChange={onChange}>
+                    <div style={{ position: 'relative' }}>
+                      <Listbox.Button className={`form-input flex justify-between items-center${errors.categoryId ? ' error' : ''}`} id="tx-category">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', color: value ? 'inherit' : 'var(--color-text-muted)' }}>
+                          {value ? (
+                            <>
+                              <CategoryIcon
+                                icon={categories.find((c: any) => c.id === value)?.icon}
+                                categoryName={categories.find((c: any) => c.id === value)?.name}
+                                size={15}
+                              />
+                              <span>{categories.find((c: any) => c.id === value)?.name ?? ''}</span>
+                            </>
+                          ) : (
+                            t('tx.selectCategory')
+                          )}
+                        </span>
+                        <ChevronDown size={16} style={{ color: 'var(--color-text-muted)' }} aria-hidden="true" />
+                      </Listbox.Button>
+                      <Transition as={Fragment} leave="transition ease-in duration-100" leaveFrom="opacity-100" leaveTo="opacity-0" enter="listbox-enter">
+                        <Listbox.Options className="listbox-options">
+                          {filteredCategories.map((c: any) => (
+                            <Listbox.Option key={c.id} value={c.id} className={({ active, selected }) => `listbox-option ${active ? 'active' : ''} ${selected ? 'selected' : ''}`}>
+                              {({ selected }) => (
+                                <>
+                                  <span style={{ flex: 1, display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                                    <CategoryIcon icon={c.icon} categoryName={c.name} size={15} />
+                                    <span>{c.name}</span>
+                                  </span>
+                                  {selected && <Check size={16} aria-hidden="true" />}
+                                </>
+                              )}
+                            </Listbox.Option>
+                          ))}
+                        </Listbox.Options>
+                      </Transition>
+                    </div>
+                  </Listbox>
+                )}
+              />
+              {errors.categoryId && <span className="form-error">{errors.categoryId.message}</span>}
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="tx-date">{t('tx.date')}</label>
+              <input {...register('date')} type="date" className={`form-input${errors.date ? ' error' : ''}`} id="tx-date" />
+              {errors.date && <span className="form-error">{errors.date.message}</span>}
+            </div>
+
+            <div className="form-group">
+              <label className="form-label" htmlFor="tx-note">{t('tx.optionalNote')}</label>
+              <input {...register('note')} className="form-input" placeholder={t('tx.note')} id="tx-note" />
+            </div>
           </div>
-        </div>,
-        document.body
-      )}
+
+          <div className="modal-footer">
+            <button type="button" className="btn btn-ghost" onClick={closeModal} disabled={submitStatus === 'loading'}>
+              {t('tx.cancel')}
+            </button>
+
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={submitStatus !== 'idle'}
+              id="tx-submit"
+              style={{ minWidth: 120 }}
+            >
+              {submitStatus === 'idle' && <span>{editTx ? t('tx.update') : t('tx.save')}</span>}
+              {submitStatus === 'loading' && (
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <Loader2 className="animate-spin" size={16} aria-hidden="true" /> {t('tx.saving')}
+                </span>
+              )}
+              {submitStatus === 'success' && (
+                <span style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <CheckCircle2 size={16} aria-hidden="true" /> {t('tx.saved')}
+                </span>
+              )}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
     </div>
   );
 }
-

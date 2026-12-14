@@ -1,54 +1,43 @@
-import { createContext, useContext, type ReactNode } from 'react';
-import { useAuth } from './AuthContext';
+import { type ReactNode } from 'react';
+import { useAuth } from '../hooks/useAuth';
 import { translations, type Language } from '../i18n/translations';
+import { LanguageContext } from './languageContextObject';
 
-interface LanguageContextType {
-  language: Language;
-  t: (keyPath: string) => string;
+function resolvePath(dict: unknown, keyPath: string): unknown {
+  const keys = keyPath.split('.');
+  let current: unknown = dict;
+  for (const key of keys) {
+    if (current && typeof current === 'object' && key in (current as Record<string, unknown>)) {
+      current = (current as Record<string, unknown>)[key];
+    } else {
+      return undefined;
+    }
+  }
+  return current;
 }
-
-const LanguageContext = createContext<LanguageContextType | undefined>(undefined);
 
 export function LanguageProvider({ children }: { children: ReactNode }) {
   const { user } = useAuth();
   const rawLang = user?.settings?.language;
-  const language: Language = (rawLang === 'en' || rawLang === 'vi') ? rawLang : 'vi';
+  const language: Language = rawLang === 'en' || rawLang === 'vi' ? rawLang : 'vi';
 
   const t = (keyPath: string): string => {
-    const keys = keyPath.split('.');
-    let current: any = translations[language];
+    const val = resolvePath(translations[language], keyPath);
+    if (typeof val === 'string') return val;
+    const fallback = resolvePath(translations.vi, keyPath);
+    return typeof fallback === 'string' ? fallback : keyPath;
+  };
 
-    for (const key of keys) {
-      if (current && typeof current === 'object' && key in current) {
-        current = current[key];
-      } else {
-        // Fallback to Vietnamese dictionary if key missing in English
-        let fallback: any = translations.vi;
-        for (const k of keys) {
-          if (fallback && typeof fallback === 'object' && k in fallback) {
-            fallback = fallback[k];
-          } else {
-            return keyPath; // Return raw key if missing
-          }
-        }
-        return typeof fallback === 'string' ? fallback : keyPath;
-      }
-    }
-
-    return typeof current === 'string' ? current : keyPath;
+  const tList = (keyPath: string): string[] => {
+    const val = resolvePath(translations[language], keyPath);
+    if (Array.isArray(val)) return val as string[];
+    const fallback = resolvePath(translations.vi, keyPath);
+    return Array.isArray(fallback) ? (fallback as string[]) : [];
   };
 
   return (
-    <LanguageContext.Provider value={{ language, t }}>
+    <LanguageContext.Provider value={{ language, t, tList }}>
       {children}
     </LanguageContext.Provider>
   );
-}
-
-export function useTranslation() {
-  const context = useContext(LanguageContext);
-  if (!context) {
-    throw new Error('useTranslation must be used within a LanguageProvider');
-  }
-  return context;
 }

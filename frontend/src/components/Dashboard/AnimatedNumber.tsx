@@ -1,5 +1,5 @@
-import { useEffect } from 'react';
-import { motion, useSpring, useTransform } from 'framer-motion';
+import { useRef } from 'react';
+import { gsap, useGSAP, MOTION_EASE_OUT, prefersReducedMotion } from '../../lib/motion';
 
 interface AnimatedNumberProps {
   value: number;
@@ -7,17 +7,51 @@ interface AnimatedNumberProps {
 }
 
 export default function AnimatedNumber({ value, formatter }: AnimatedNumberProps) {
-  const spring = useSpring(value, {
-    stiffness: 75,
-    damping: 18,
-    mass: 0.8,
-  });
+  const spanRef = useRef<HTMLSpanElement>(null);
+  const trackerRef = useRef<{ val: number }>({ val: value });
+  const formatterRef = useRef(formatter);
 
-  useEffect(() => {
-    spring.set(value);
-  }, [value, spring]);
+  // Ensure currency / locale toggle (VND <-> USD) updates text immediately even if numeric value is unchanged
+  useGSAP(
+    () => {
+      formatterRef.current = formatter;
+      if (spanRef.current) {
+        spanRef.current.textContent = formatter(trackerRef.current.val);
+      }
+    },
+    { dependencies: [formatter] }
+  );
 
-  const displayValue = useTransform(spring, (latest) => formatter(latest));
+  useGSAP(
+    () => {
+      const el = spanRef.current;
+      if (!el) return;
 
-  return <motion.span>{displayValue}</motion.span>;
+      if (prefersReducedMotion() || trackerRef.current.val === value) {
+        trackerRef.current.val = value;
+        el.textContent = formatterRef.current(value);
+        return;
+      }
+
+      gsap.to(trackerRef.current, {
+        val: value,
+        duration: 0.55,
+        ease: MOTION_EASE_OUT,
+        overwrite: 'auto',
+        onUpdate: () => {
+          if (spanRef.current) {
+            spanRef.current.textContent = formatterRef.current(trackerRef.current.val);
+          }
+        },
+        onComplete: () => {
+          if (spanRef.current) {
+            spanRef.current.textContent = formatterRef.current(value);
+          }
+        },
+      });
+    },
+    { dependencies: [value] }
+  );
+
+  return <span ref={spanRef} />;
 }

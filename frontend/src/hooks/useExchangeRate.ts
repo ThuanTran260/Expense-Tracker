@@ -46,7 +46,9 @@ export function useExchangeRate() {
 
   const lastUpdatedFormatted = data?.time_last_update_utc
     ? new Date(data.time_last_update_utc).toLocaleString('vi-VN')
-    : new Date(dataUpdatedAt || Date.now()).toLocaleString('vi-VN');
+    : dataUpdatedAt
+      ? new Date(dataUpdatedAt).toLocaleString('vi-VN')
+      : '—';
 
   return {
     usdToVnd,
