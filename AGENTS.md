@@ -60,16 +60,18 @@ Root `package.json` đã có `dev` / `dev:api` / `dev:web` / `db:push` / `db:see
 - **CSP + security headers (2026-08-26)**: khai báo trong `vercel.json` (KHÔNG phải helmet — HTML do Vercel CDN serve, không đi qua Express). `connect-src 'self'`: client cấm gọi API ngoài trực tiếp — tỷ giá lấy qua backend `/api/v1/exchange-rates` (cache 1h + fallback offline). Theme init script phải external (`public/theme-init.js`) vì `script-src 'self'` chặn inline; thêm script inline mới = thêm hash hoặc tách file. Sau khi đổi CSP phải QA console trên preview URL trước khi merge.
 - Pre-commit hook quét secret đang hoạt động (đã có rule ở mục Git hooks bên dưới).
 
-## UI direction: Phenomenon-clean (áp dụng từ 2026-08-26)
+## UI direction: Astral Paper & Deep Celestial Indigo (áp dụng từ 2026-12-08)
 
-User yêu cầu UI "clean" theo hướng phenomenonstudio.com: paper/ink minimalism. Đã retoken toàn bộ trong `frontend/src/index.css`, **giữ nguyên tên class/keyframe** — mọi component tiếp tục dùng hệ này:
+Theo thiết kế Stitch `Chi Tiêu Dynamic Minimalist` (paper/ink minimalism nâng cấp sang Astral Paper & Deep Celestial Indigo) trong `frontend/src/index.css`:
 
-- Palette: bg `#fafaf8`, ink `#141414` làm màu action chính (`--color-primary`), border hairline `#e8e7e3`; dark mode đảo nền/trắng via `[data-theme="dark"]`. Success/danger giữ semantics tài chính.
-- Button pill (`border-radius:999px`), không glow-shadow; card phẳng hover chỉ đổi border; bỏ translateX/lift.
+- Palette Light: bg `#F8F9FC`, card/sidebar `#FFFFFF`, primary `#1D2B53` (Deep Celestial Indigo), hover tint `#EEF2F9`, accent `#C99A3B` (Warm Gold), border hairline `#E2E8F0`.
+- Palette Dark (`[data-theme="dark"]`, Midnight Navy): bg `#0F1420`, card `#171E2E`, sidebar `#131926`, primary `#E8EEF8`, border `#263148`. Success `#059669` / Danger `#DC2626` / Warning `#D97706` giữ semantics tài chính.
+- Button pill (`border-radius:999px`), tactile press (`scale(0.97)`), không glow-shadow; card phẳng hover chỉ đổi border; hỗ trợ mobile drawer (`<= 768px`) và native `<dialog>` cho xác nhận xóa.
 - Text trên nền primary phải dùng `--color-primary-contrast` (ví dụ hero banner ExchangeRatePage).
 - Số tiền: `font-variant-numeric: tabular-nums`; label micro uppercase `letter-spacing:0.08em`.
-- Motion calm `cubic-bezier(0.16,1,0.3,1)`; giữ rule portal/scroll-lock của GEMINI.md cho modal.
-- Cấm tái nhập palette indigo cũ (`#6366f1`, `#8b5cf6`) — đã dọn hết khỏi `frontend/src`.
+- Landing & Auth (`LandingPage`, `LoginPage`, `RegisterPage`): dùng ảnh nền vũ trụ tĩnh (`/images/universe-hero.jpg`) kết hợp khối kính mờ (`frosted-blur` Arch Dome trên Landing, centered frosted card + SVG quỹ đạo CSS nhẹ trên Login/Register), không dùng 3D WebGL.
+- Motion calm `cubic-bezier(0.16,1,0.3,1)`; giữ rule portal/scroll-lock của GEMINI.md cho modal (và `overscroll-behavior: contain` cho native `<dialog>`).
+- Cấm tái nhập palette indigo tím cũ (`#6366f1`, `#8b5cf6`) — đã dọn hết khỏi `frontend/src`.
 
 ## Domain & style rules (bắt buộc khi viết code)
 
