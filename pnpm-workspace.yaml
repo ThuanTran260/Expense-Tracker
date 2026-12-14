@@ -9,3 +9,6 @@ allowBuilds:
 overrides:
   proxy-addr: '>=2.0.8'
   source-map-js: '>=1.2.2'
+  follow-redirects: '>=1.16.2'
+  body-parser: '>=2.4.0'
+  vite: '>=8.2.4'
